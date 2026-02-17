@@ -271,6 +271,19 @@ class PlanExecutor:
                             }
                         )
 
+                elif action == "focus":
+                    app_name = step.get("app")
+                    if not app_name:
+                        raise ValueError("focus action requires 'app'")
+                    result = subprocess.run(
+                        ["osascript", "-e", f'tell application "{app_name}" to activate'],
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    if result.returncode != 0:
+                        raise ValueError(f"Failed to focus '{app_name}': {result.stderr.strip()}")
+                    self._sleep_ms(500)  # give window time to come forward
+                    entry["app"] = app_name
+
                 else:
                     raise ValueError(f"Unsupported action '{action}'")
 
@@ -310,11 +323,41 @@ class PlanExecutor:
         path = self._take_screenshot()
         return full_scan(path)
 
-    def _take_screenshot(self) -> str:
+    def _take_screenshot(self, app_name: Optional[str] = None) -> str:
+        """Capture screen. If app_name given, capture that app's window (even if behind others)."""
         tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
         tmp.close()
+        if app_name:
+            wid = self._get_window_id(app_name)
+            if wid:
+                subprocess.run(["/usr/sbin/screencapture", "-x", "-l", str(wid), tmp.name], check=True)
+                return tmp.name
+        # Default: main display
         subprocess.run(["/usr/sbin/screencapture", "-x", "-D1", tmp.name], check=True)
         return tmp.name
+
+    @staticmethod
+    def _get_window_id(app_name: str) -> Optional[int]:
+        """Get the main window ID for an app by name using CGWindowListCopyWindowInfo."""
+        try:
+            window_list = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+                Quartz.kCGNullWindowID,
+            )
+            app_lower = app_name.lower()
+            best = None
+            best_area = 0
+            for w in window_list:
+                owner = (w.get("kCGWindowOwnerName", "") or "").lower()
+                if app_lower in owner:
+                    bounds = w.get("kCGWindowBounds", {})
+                    area = bounds.get("Width", 0) * bounds.get("Height", 0)
+                    if area > best_area:
+                        best_area = area
+                        best = w.get("kCGWindowNumber")
+            return best
+        except Exception:
+            return None
 
     def _find_best_element(self, screen_map: Dict[str, Any], target: str) -> Tuple[Optional[Dict[str, Any]], float]:
         t = target.strip()

@@ -210,6 +210,25 @@ def execute(req: ExecuteRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class WindowAnalyzeRequest(BaseModel):
+    app: str
+    force_full: bool = True
+
+
+@app.post("/analyze/window")
+def analyze_window(req: WindowAnalyzeRequest):
+    """Analyze a specific app's window, even if it's behind other windows."""
+    try:
+        from executor import PlanExecutor
+
+        executor = PlanExecutor()
+        path = executor._take_screenshot(app_name=req.app)
+        analysis = full_scan(path)
+        return {"app": req.app, "screen_map": analysis["screen_map"]}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 if __name__ == "__main__":
     import uvicorn
 
